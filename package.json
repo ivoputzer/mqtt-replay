@@ -1,0 +1,30 @@
+{
+  "name": "mqtt-replay",
+  "description": "Capture and replay MQTT traffic.",
+  "version": "0.0.1",
+  "homepage": "https://github.com/ivoputzer/mqtt-replay#readme",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
+  "type": "module",
+  "main": "index.js",
+  "keywords": [
+    "mqtt",
+    "capture",
+    "replay",
+    "iot",
+    "testing"
+  ],
+  "license": "WTFNMFPL",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "standard": "^17.1.2"
+  },
+  "bugs": {
+    "url": "https://github.com/ivoputzer/mqtt-replay/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivoputzer/mqtt-replay.git"
+  }
+}
