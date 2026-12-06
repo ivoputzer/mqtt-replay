@@ -23,6 +23,13 @@ A lightweight ES6 tool to capture and replay MQTT traffic using UNIX pipes and J
 ## requirements
 - Node.js >=20.12.0
 
+> [!TIP]
+> If you need to capture a large amount of events and dont want to congest your terminal, use the following command:
+> ```
+> mqtt-capture topic/#  | tee -a file.jsonl > /dev/null
+> ```
+This makes sure you're seeing only the logs and not the entire buffer that is being written to file.
+
 ### mqtt-caputre
 ```
 USAGE
