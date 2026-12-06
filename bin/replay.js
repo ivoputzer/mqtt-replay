@@ -1,7 +1,10 @@
 import mqtt from 'mqtt'
 import readline from 'node:readline'
 import { parseArgs } from 'node:util'
-import { getMqttOpts, createLogger, topicMatches, sleep } from './lib/utils.js'
+import { sleep, topicMatches } from '../index.js'
+import { createLogger } from '../lib/logger.js'
+import { replay as help } from '../lib/man.js'
+import { mqttOptionsFor } from '../lib/mqtt.js'
 
 const { values } = parseArgs({
   options: {
@@ -10,17 +13,28 @@ const { values } = parseArgs({
     filter: { type: 'string' },
     loop: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
-    silent: { type: 'boolean', short: 's' }
+    silent: { type: 'boolean', short: 's' },
+    help: { type: 'boolean', short: 'h' },
+    url: { type: 'string' }
   }
 })
 
-const log = createLogger(values.silent)
+if (values.help) {
+  process.stderr.write(help)
+  process.exit(0)
+}
+
+if (process.stdin.isTTY && !values.help) {
+  process.stdout.write('No data piped to stdin. Waiting for input or use --help.')
+}
+
+const { error } = createLogger(values)
 const speed = parseFloat(values.speed)
 const maxIdle = values['max-idle'] ? parseInt(values['max-idle']) : Infinity
 const messageBuffer = []
 let lastTs = null
 
-const client = values['dry-run'] ? null : mqtt.connect(getMqttOpts())
+const client = values['dry-run'] ? null : mqtt.connect(mqttOptionsFor(values))
 
 const publishMessage = async (msg) => {
   if (values.filter && !topicMatches(values.filter, msg.topic)) return
@@ -48,8 +62,8 @@ const startReplay = async () => {
       const msg = JSON.parse(line)
       if (values.loop) messageBuffer.push(msg)
       await publishMessage(msg)
-    } catch (e) {
-      log('ERROR', 'Invalid JSON line skipping...', 'magenta')
+    } catch (err) {
+      error('Invalid JSON line skipping...')
     }
   }
 
@@ -68,7 +82,7 @@ const startReplay = async () => {
 
 if (client) {
   client.on('connect', () => {
-    log('CONNECTED', `Broker: ${getMqttOpts().host}`, 'green')
+    success('CONNECTED', `Broker: ${getMqttOpts().host}`)
     startReplay()
   })
 } else {
