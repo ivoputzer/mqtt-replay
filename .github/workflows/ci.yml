@@ -1,1 +1,2 @@
-# todo
+# this only needs to run tests for now and for all branches (except master/main), and PRs
+# cd.yml will run on master/main and drive both publish and badges!
