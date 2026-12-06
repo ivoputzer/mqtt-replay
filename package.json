@@ -6,18 +6,33 @@
   "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "index.js",
+  "bin": {
+    "mqtt-capture": "./bin/capture.js",
+    "mqtt-replay": "./bin/replay.js"
+  },
+  "engines": {
+    "node": ">=20.12.0"
+  },
   "keywords": [
     "mqtt",
     "capture",
     "replay",
+    "rewind",
     "iot",
     "testing"
   ],
   "license": "WTFNMFPL",
   "scripts": {
-    "test": "node --test"
+    "node": "node",
+    "test": "node --test",
+    "test:coverage": "node --test --test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info",
+    "test:watch": "node --test --watch"
+  },
+  "dependencies": {
+    "mqtt": "^5.15.1"
   },
   "devDependencies": {
+    "aedes": "^1.0.2",
     "standard": "^17.1.2"
   },
   "bugs": {
