@@ -1,5 +1,4 @@
 node_modules/
 todo.md
-package-lock.json
 *.jsonl
 *.tgz
