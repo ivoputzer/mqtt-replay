@@ -26,7 +26,7 @@
   "scripts": {
     "node": "node",
     "test": "node --test",
-    "lcov": "node --test --test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info",
+    "lcov": "node --test --experimental-test-coverage --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info",
     "lint": "eslint"
   },
   "dependencies": {
