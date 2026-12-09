@@ -1,4 +1,5 @@
 {
+  "private": true,
   "name": "mqtt-replay",
   "description": "Capture and replay MQTT traffic.",
   "version": "0.0.1",
@@ -25,8 +26,7 @@
   "scripts": {
     "node": "node",
     "test": "node --test",
-    "test:coverage": "node --test --test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info",
-    "test:watch": "node --test --watch",
+    "lcov": "node --test --test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info",
     "lint": "standard"
   },
   "dependencies": {
