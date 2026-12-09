@@ -83,6 +83,9 @@ Each captured line written to `stdout` (`dump.jsonl`) serializes the raw MQTT `B
 ```
 
 ### mqtt-replay
+
+Reads `JSONL` records from `stdin`, reconstructs binary `Buffer` payloads (`{ type: 'Buffer', data: [...] }`, UTF-8 strings, `null` empty payloads, or plain JSON values), and publishes each message with backpressure while preserving `qos`, `retain`, and relative timing (`time`, `date`, or `ts`). Supports speed multipliers (`--speed`), idle-gap capping (`--max-idle`), MQTT wildcard filtering (`--filter` with `+` and `#`), memory-buffered looping (`--loop`), and broker-free simulation (`--dry-run`). Malformed JSON lines are logged and skipped without aborting playback, and `SIGINT` / `SIGTERM` shuts down cleanly.
+
 ```
 USAGE
 
@@ -121,3 +124,29 @@ ENVIRONMENT VARIABLES
 
   MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID
 ```
+
+Replaying the `dump.jsonl` capture above writes progress exclusively to `stderr` (`[time][count][payload_bytes] <topic> (<payload_bytes>, QoS <qos>)`):
+
+```sh
+cat dump.jsonl | mqtt-replay --speed 2 --max-idle 5000
+```
+
+```text
+[14:05:12.102] Connected to localhost
+[14:05:12.103][1][7B] sensors/boot (7B, QoS 1)
+[14:05:12.105][2][11B] sensors/ecoflow (4B, QoS 2)
+[14:05:12.108][3][16B] home/kitchen (5B, QoS 0)
+[14:05:12.109] Replay complete (3 messages)
+```
+
+> [!TIP]
+> Combine `--dry-run` and `--filter` to preview matching topics and timing from a dump without connecting to a broker:
+> ```sh
+> cat dump.jsonl | mqtt-replay --dry-run --filter "sensors/+" --speed 10
+> ```
+> ```text
+> [14:06:00.010] Dry-run mode
+> [14:06:00.011][1][7B] sensors/boot (7B, QoS 1)
+> [14:06:00.012][2][11B] sensors/ecoflow (4B, QoS 2)
+> [14:06:00.012] Replay complete (2 messages)
+> ```
