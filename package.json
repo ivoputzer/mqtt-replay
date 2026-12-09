@@ -27,14 +27,15 @@
     "node": "node",
     "test": "node --test",
     "lcov": "node --test --test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info",
-    "lint": "standard"
+    "lint": "eslint"
   },
   "dependencies": {
     "mqtt": "^5.15.1"
   },
   "devDependencies": {
     "aedes": "^1.0.2",
-    "standard": "^17.1.2"
+    "eslint": "^10.16.0",
+    "neostandard": "^0.14.2"
   },
   "bugs": {
     "url": "https://github.com/ivoputzer/mqtt-replay/issues"
