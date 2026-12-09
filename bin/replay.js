@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 
 import mqtt from 'mqtt'
 
-import { calculateDelay, normalizePayload, sleep, topicMatches } from '../index.js'
+import { calculateDelay, normalizePayload, topicMatches } from '../index.js'
 import { replay as help } from '../lib/man.js'
 import { mqttOptionsFor } from '../lib/mqtt.js'
 
@@ -77,7 +77,13 @@ const messageBuffer = []
 let lastTs = null
 let count = 0
 let bytes = 0
-let closing = false
+let timer
+
+function wait (ms) {
+  return new Promise((resolve) => {
+    timer = setTimeout(resolve, ms)
+  })
+}
 
 function formatBytes (n) {
   if (n === 0) return '0B'
@@ -91,8 +97,7 @@ function formatTime () {
 }
 
 function shutdown () {
-  if (closing) return
-  closing = true
+  clearTimeout(timer)
   if (client) {
     client.end(!client.connected, () => {
       process.exit(0)
@@ -108,7 +113,7 @@ process.once('SIGTERM', shutdown)
 async function publishMessage (msg) {
   const ts = msg.time ?? msg.date ?? msg.ts ?? null
   const delay = calculateDelay(ts, lastTs, speed, maxIdle)
-  if (delay > 0) await sleep(delay)
+  if (delay > 0) await wait(delay)
 
   const payload = normalizePayload(msg.payload)
   const qos = msg.qos ?? 0
@@ -117,8 +122,10 @@ async function publishMessage (msg) {
   bytes += len
   log('[%s][%d][%s] %s (%dB, QoS %d)', formatTime(), ++count, formatBytes(bytes), msg.topic, len, qos)
 
-  if (client && !closing) {
-    await client.publishAsync(msg.topic, payload, { qos, retain })
+  if (client) {
+    await new Promise((resolve) => {
+      client.publish(msg.topic, payload, { qos, retain }, resolve)
+    })
   }
 
   if (ts !== null) lastTs = ts
@@ -156,7 +163,7 @@ async function startReplay () {
       for (const msg of messageBuffer) {
         await publishMessage(msg)
       }
-      await sleep(0)
+      await wait(0)
     }
   } else {
     log('[%s] Replay complete (%d messages)', formatTime(), count)

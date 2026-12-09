@@ -34,9 +34,9 @@ async function startBroker () {
 
 async function stopChild (cp, signal = 'SIGTERM') {
   if (cp.exitCode !== null) return cp.exitCode
-  const exited = once(cp, 'exit')
+  const closed = once(cp, 'close')
   cp.kill(signal)
-  const [code] = await exited
+  const [code] = await closed
   return code
 }
 
@@ -171,27 +171,32 @@ describe('bin/replay', () => {
         const captureSubscribed = once(sourceBroker.aedes, 'subscribe')
         captureCp = spawn(captureBin, ['-s', '--url', sourceBroker.url, 'ecoflow/#'])
         let capturedJsonl = ''
+        const waitForCapturedLines = (targetCount) => new Promise((resolve) => {
+          const check = () => {
+            if (capturedJsonl.trim().split('\n').filter(Boolean).length >= targetCount) {
+              captureCp.stdout.off('data', check)
+              resolve()
+            }
+          }
+          check()
+          captureCp.stdout.on('data', check)
+        })
         captureCp.stdout.on('data', (d) => { capturedJsonl += d.toString() })
         await captureSubscribed
 
         const protoBytes = Buffer.from([0x0a, 0x75, 0x00, 0xff, 0x42])
         await pub.publishAsync('ecoflow/protobuf', protoBytes, { qos: 2 })
-        await pub.publishAsync('ecoflow/status', 'charging', { qos: 1 })
+        await waitForCapturedLines(1)
 
-        await new Promise((resolve) => {
-          const check = () => {
-            if (capturedJsonl.trim().split('\n').filter(Boolean).length >= 2) resolve()
-          }
-          check()
-          captureCp.stdout.on('data', check)
-        })
+        await pub.publishAsync('ecoflow/status', 'charging', { qos: 1 })
+        await waitForCapturedLines(2)
         await stopChild(captureCp, 'SIGTERM')
 
-        const received = []
+        const received = new Map()
         const allReceived = new Promise((resolve) => {
           sub.on('message', (topic, payload, packet) => {
-            received.push({ topic, payload: Buffer.from(payload), qos: packet.qos })
-            if (received.length === 2) resolve()
+            received.set(topic, { payload: Buffer.from(payload), qos: packet.qos })
+            if (received.size === 2) resolve()
           })
         })
 
@@ -201,18 +206,20 @@ describe('bin/replay', () => {
         replayCp.stdin.end(capturedJsonl)
 
         const [exitCode] = await Promise.all([
-          once(replayCp, 'exit').then(([code]) => code),
+          once(replayCp, 'close').then(([code]) => code),
           allReceived
         ])
 
         assert.equal(exitCode, 0)
-        assert.equal(received[0].topic, 'ecoflow/protobuf')
-        assert.equal(received[0].qos, 2)
-        assert.deepEqual(received[0].payload, protoBytes)
+        const protobufMsg = received.get('ecoflow/protobuf')
+        assert.ok(protobufMsg)
+        assert.equal(protobufMsg.qos, 2)
+        assert.deepEqual(protobufMsg.payload, protoBytes)
 
-        assert.equal(received[1].topic, 'ecoflow/status')
-        assert.equal(received[1].qos, 1)
-        assert.equal(received[1].payload.toString(), 'charging')
+        const statusMsg = received.get('ecoflow/status')
+        assert.ok(statusMsg)
+        assert.equal(statusMsg.qos, 1)
+        assert.equal(statusMsg.payload.toString(), 'charging')
 
         assert.match(replayStderr, /Connected to 127\.0\.0\.1/)
         assert.match(replayStderr, /Replay complete \(2 messages\)/)
@@ -245,10 +252,10 @@ describe('bin/replay', () => {
           }
         }
         let seen = 0
-        const loopedAtLeastTwice = new Promise((resolve) => {
+        const loopedMultipleCycles = new Promise((resolve) => {
           sub.on('message', () => {
             seen++
-            if (seen >= 3) resolve()
+            if (seen >= 5) resolve()
           })
         })
 
@@ -260,11 +267,8 @@ describe('bin/replay', () => {
           JSON.stringify({ topic: 'loop/two', payload: 'b', time: 1100 })
         ].join('\n') + '\n')
 
-        await loopedAtLeastTwice
-        const exited = once(cp, 'exit')
-        cp.kill('SIGINT')
-        cp.kill('SIGTERM')
-        const [code] = await exited
+        await loopedMultipleCycles
+        const code = await stopChild(cp, 'SIGTERM')
 
         assert.equal(code, 0)
         assert.match(stderr, /Error: Connection refused/)

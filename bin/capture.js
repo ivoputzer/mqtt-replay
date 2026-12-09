@@ -51,7 +51,6 @@ try {
 const log = values.silent ? () => {} : console.error
 let count = 0
 let bytes = 0
-let closing = false
 
 function formatBytes (n) {
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -64,8 +63,6 @@ function formatTime () {
 }
 
 function shutdown () {
-  if (closing) return
-  closing = true
   client.end(!client.connected, () => {
     process.exit(0)
   })

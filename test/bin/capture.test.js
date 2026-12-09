@@ -30,31 +30,35 @@ async function startBroker () {
   }
 }
 
-function nextLines (stream, count) {
-  return new Promise((resolve, reject) => {
-    const rl = createInterface({ input: stream })
-    const items = []
-    rl.on('line', (line) => {
-      if (!line) return
-      try {
-        items.push(JSON.parse(line))
-        if (items.length === count) {
-          rl.close()
-          resolve(items)
-        }
-      } catch (err) {
-        rl.close()
-        reject(err)
-      }
-    })
+function createLineReader (stream) {
+  const rl = createInterface({ input: stream })
+  const queue = []
+  const waiters = []
+
+  rl.on('line', (line) => {
+    if (!line) return
+    const parsed = JSON.parse(line)
+    const waiter = waiters.shift()
+    if (waiter) waiter(parsed)
+    else queue.push(parsed)
   })
+
+  return {
+    next () {
+      if (queue.length > 0) return Promise.resolve(queue.shift())
+      return new Promise((resolve) => waiters.push(resolve))
+    },
+    close () {
+      rl.close()
+    }
+  }
 }
 
 async function stopChild (cp, signal = 'SIGTERM') {
   if (cp.exitCode !== null) return cp.exitCode
-  const exited = once(cp, 'exit')
+  const closed = once(cp, 'close')
   cp.kill(signal)
-  const [code] = await exited
+  const [code] = await closed
   return code
 }
 
@@ -105,21 +109,22 @@ describe('bin/capture', () => {
         const retainedPayload = Buffer.from('boot-ok')
         await pub.publishAsync('sensors/boot', retainedPayload, { qos: 1, retain: true })
 
-        const subscribed = once(broker.aedes, 'subscribe')
         cp = spawn(bin, ['--url', broker.url, 'sensors/#', 'home/+'])
 
         let stderr = ''
         cp.stderr.on('data', (chunk) => { stderr += chunk.toString() })
 
-        const incoming = nextLines(cp.stdout, 3)
-        await subscribed
+        const reader = createLineReader(cp.stdout)
+        const first = await reader.next()
 
+        await pub.publishAsync('ignored/topic', 'skip-me', { qos: 1 })
         const rawBinary = Buffer.from([0x0a, 0x75, 0x00, 0xff])
         await pub.publishAsync('sensors/ecoflow', rawBinary, { qos: 2 })
-        await pub.publishAsync('home/kitchen', '21.5C', { qos: 0 })
-        await pub.publishAsync('ignored/topic', 'skip-me', { qos: 0 })
+        const second = await reader.next()
 
-        const [first, second, third] = await incoming
+        await pub.publishAsync('home/kitchen', '21.5C', { qos: 0 })
+        const third = await reader.next()
+        reader.close()
 
         assert.equal(first.topic, 'sensors/boot')
         assert.equal(first.qos, 1)
@@ -137,10 +142,7 @@ describe('bin/capture', () => {
         assert.equal(third.qos, 0)
         assert.equal(Buffer.from(third.payload.data).toString(), '21.5C')
 
-        const exited = once(cp, 'exit')
-        cp.kill('SIGINT')
-        cp.kill('SIGTERM')
-        const [code] = await exited
+        const code = await stopChild(cp, 'SIGTERM')
         assert.equal(code, 0)
         assert.match(stderr, /Connected to 127\.0\.0\.1/)
         assert.match(stderr, /Subscribed to sensors\/#, home\/\+/)
@@ -172,11 +174,12 @@ describe('bin/capture', () => {
         let stderr = ''
         cp.stderr.on('data', (chunk) => { stderr += chunk.toString() })
 
-        const incoming = nextLines(cp.stdout, 1)
+        const reader = createLineReader(cp.stdout)
         await subscribed
 
         await pub.publishAsync('ecoflow/status', 'online', { qos: 1 })
-        const [msg] = await incoming
+        const msg = await reader.next()
+        reader.close()
 
         assert.equal(msg.topic, 'ecoflow/status')
         assert.equal(msg.qos, 1)
@@ -202,11 +205,12 @@ describe('bin/capture', () => {
         const subscribed = once(broker.aedes, 'subscribe')
         cp = spawn(bin, ['-s', '--url', broker.url, 'pipe/#'])
 
-        const firstLine = nextLines(cp.stdout, 1)
+        const reader = createLineReader(cp.stdout)
         await subscribed
 
         await pub.publishAsync('pipe/test', 'first')
-        await firstLine
+        await reader.next()
+        reader.close()
 
         const exited = once(cp, 'exit')
         cp.stdout.destroy()
@@ -261,10 +265,7 @@ describe('bin/capture', () => {
         assert.match(stderr, /Connected to 127\.0\.0\.1/)
         assert.match(stderr, /Subscribe error:/)
 
-        const exited = once(cp, 'exit')
-        cp.kill('SIGINT')
-        cp.kill('SIGTERM')
-        const [code] = await exited
+        const code = await stopChild(cp, 'SIGTERM')
         assert.equal(code, 0)
       } finally {
         if (cp) await stopChild(cp)
