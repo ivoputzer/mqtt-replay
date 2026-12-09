@@ -1,16 +1,15 @@
-[![ci](https://img.shields.io/github/actions/workflow/status/ivoputzer/mqtt-replay/ci.yml?branch=main&style=flat-square)](https://github.com/ivoputzer/mqtt-replay/actions)
+[![ci](https://img.shields.io/github/actions/workflow/status/ivoputzer/mqtt-replay/ci.yml?style=flat-square&label=ci)](https://github.com/ivoputzer/mqtt-replay/actions/workflows/ci.yml)
+[![cd](https://img.shields.io/github/actions/workflow/status/ivoputzer/mqtt-replay/cd.yml?style=flat-square&label=cd)](https://github.com/ivoputzer/mqtt-replay/actions/workflows/cd.yml)
+[![dependencies](https://img.shields.io/badge/dependencies-1-blue.svg?style=flat-square&colorB=44CC11)](package.json)
+[![linter](https://img.shields.io/badge/coding%20style-neostandard-brightgreen.svg?style=flat-square)](https://github.com/neostandard/neostandard)
+[![semver](https://img.shields.io/badge/semver-testbump-brightgreen.svg?style=flat-square)](https://github.com/ivoputzer/testbump)
+[![coverage](https://img.shields.io/coverallsCoverage/github/ivoputzer/mqtt-replay?branch=main&style=for-the-badge)](https://coveralls.io/github/ivoputzer/mqtt-replay?branch=main)
 
-[![dependencies](https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/ivoputzer/mqtt-replay/main/package.json&query=$.dependencies.length()&label=dependencies&color=44CC11&style=flat-square)](https://github.com/ivoputzer/mqtt-replay/blob/main/package.json)
 
-[![style](https://img.shields.io/badge/code%20style-standard-brightgreen.svg?style=flat-square)](https://standardjs.com)
+[![node](https://img.shields.io/badge/node-22.16%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v22.x/api)
+[![version](https://img.shields.io/npm/v/mqtt-replay.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mqtt-replay)
+[![license](https://img.shields.io/badge/license-WTFNMFPL-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/WTFNMFPL)
 
-[![coverage](https://img.shields.io/coveralls/github/ivoputzer/mqtt-replay?style=flat-square)](https://coveralls.io/github/ivoputzer/mqtt-replay)
-
-[![node](https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/ivoputzer/mqtt-replay/main/package.json&query=$.engines.node&label=node&color=blue&style=flat-square)](https://nodejs.org)
-
-[![version](https://img.shields.io/npm/v/mqtt-replay.svg?style=flat-square&color=007EC6)](https://www.npmjs.com/package/mqtt-replay)
-
-[![license](https://img.shields.io/npm/l/mqtt-replay.svg?style=flat-square&color=007EC6)](https://github.com/ivoputzer/mqtt-replay/blob/main/LICENSE)
 
 # mqtt-replay
 A lightweight ES6 tool to capture and replay MQTT traffic using UNIX pipes and JSONL.

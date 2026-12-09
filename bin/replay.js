@@ -1,91 +1,180 @@
-import mqtt from 'mqtt'
-import readline from 'node:readline'
+#!/usr/bin/env node
+
+import { Buffer } from 'node:buffer'
+import process from 'node:process'
+import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
-import { sleep, topicMatches } from '../index.js'
-import { createLogger } from '../lib/logger.js'
+
+import mqtt from 'mqtt'
+
+import { calculateDelay, normalizePayload, sleep, topicMatches } from '../index.js'
 import { replay as help } from '../lib/man.js'
 import { mqttOptionsFor } from '../lib/mqtt.js'
 
-const { values } = parseArgs({
-  options: {
-    speed: { type: 'string', default: '1' },
-    'max-idle': { type: 'string' },
-    filter: { type: 'string' },
-    loop: { type: 'boolean' },
-    'dry-run': { type: 'boolean' },
-    silent: { type: 'boolean', short: 's' },
-    help: { type: 'boolean', short: 'h' },
-    url: { type: 'string' }
-  }
-})
+let parsed
+try {
+  parsed = parseArgs({
+    options: {
+      url: { type: 'string' },
+      speed: { type: 'string', default: '1' },
+      'max-idle': { type: 'string' },
+      filter: { type: 'string' },
+      loop: { type: 'boolean', default: false },
+      'dry-run': { type: 'boolean', default: false },
+      silent: { type: 'boolean', short: 's', default: false },
+      help: { type: 'boolean', short: 'h', default: false }
+    }
+  })
+} catch (err) {
+  console.error(`Error: ${err.message}`)
+  process.exit(1)
+}
+
+const { values } = parsed
 
 if (values.help) {
   process.stderr.write(help)
   process.exit(0)
 }
 
-if (process.stdin.isTTY && !values.help) {
-  process.stdout.write('No data piped to stdin. Waiting for input or use --help.')
+if (process.stdin.isTTY) {
+  console.error('Error: no JSONL data piped to stdin (see --help)')
+  process.exit(1)
 }
 
-const { error } = createLogger(values)
-const speed = parseFloat(values.speed)
-const maxIdle = values['max-idle'] ? parseInt(values['max-idle']) : Infinity
+const speed = Number(values.speed)
+if (values.speed.trim() === '' || !Number.isFinite(speed) || speed <= 0) {
+  console.error('Error: --speed must be a positive number')
+  process.exit(1)
+}
+
+let maxIdle = null
+if (values['max-idle'] !== undefined) {
+  maxIdle = Number(values['max-idle'])
+  if (values['max-idle'].trim() === '' || !Number.isFinite(maxIdle) || maxIdle < 0) {
+    console.error('Error: --max-idle must be a non-negative number')
+    process.exit(1)
+  }
+}
+
+if (!values['dry-run'] && values.url !== undefined && values.url.trim() === '') {
+  console.error('Error: --url cannot be empty')
+  process.exit(1)
+}
+
+let client = null
+if (!values['dry-run']) {
+  try {
+    client = mqtt.connect(mqttOptionsFor(values))
+  } catch (err) {
+    console.error(`Error: ${err.message}`)
+    process.exit(1)
+  }
+}
+
+const log = values.silent ? () => {} : console.error
 const messageBuffer = []
 let lastTs = null
+let count = 0
+let bytes = 0
+let closing = false
 
-const client = values['dry-run'] ? null : mqtt.connect(mqttOptionsFor(values))
-
-const publishMessage = async (msg) => {
-  if (values.filter && !topicMatches(values.filter, msg.topic)) return
-
-  if (lastTs) {
-    let delta = (msg.ts - lastTs) / speed
-    if (delta > maxIdle) delta = maxIdle / speed
-    if (delta > 0) await sleep(delta)
-  }
-
-  log('REPLAY', `[${msg.topic}] (QoS ${msg.qos})`, 'green')
-
-  if (!values['dry-run']) {
-    client.publish(msg.topic, msg.payload, { qos: msg.qos, retain: msg.retain })
-  }
-
-  lastTs = msg.ts
+function formatBytes (n) {
+  if (n === 0) return '0B'
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
+  const i = Math.floor(Math.log(n) / Math.log(1024))
+  return `${parseFloat((n / (1024 ** i)).toFixed(1))}${sizes[i]}`
 }
 
-const startReplay = async () => {
-  const rl = readline.createInterface({ input: process.stdin })
+function formatTime () {
+  return new Date().toISOString().slice(11, -1)
+}
 
-  for await (const line of rl) {
-    try {
-      const msg = JSON.parse(line)
-      if (values.loop) messageBuffer.push(msg)
-      await publishMessage(msg)
-    } catch (err) {
-      error('Invalid JSON line skipping...')
-    }
+function shutdown () {
+  if (closing) return
+  closing = true
+  if (client) {
+    client.end(!client.connected, () => {
+      process.exit(0)
+    })
+  } else {
+    process.exit(0)
+  }
+}
+
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
+
+async function publishMessage (msg) {
+  const ts = msg.time ?? msg.date ?? msg.ts ?? null
+  const delay = calculateDelay(ts, lastTs, speed, maxIdle)
+  if (delay > 0) await sleep(delay)
+
+  const payload = normalizePayload(msg.payload)
+  const qos = msg.qos ?? 0
+  const retain = Boolean(msg.retain)
+  const len = Buffer.byteLength(payload)
+  bytes += len
+  log('[%s][%d][%s] %s (%dB, QoS %d)', formatTime(), ++count, formatBytes(bytes), msg.topic, len, qos)
+
+  if (client && !closing) {
+    await client.publishAsync(msg.topic, payload, { qos, retain })
   }
 
-  if (values.loop) {
-    log('LOOP', 'Stdin closed. Restarting from memory buffer...', 'yellow')
+  if (ts !== null) lastTs = ts
+}
+
+async function startReplay () {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+
+  for await (const line of rl) {
+    if (!line.trim()) continue
+
+    let msg
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      log('[%s] Skipping invalid JSON line', formatTime())
+      continue
+    }
+
+    if (typeof msg?.topic !== 'string' || !msg.topic) {
+      log('[%s] Skipping message without valid topic', formatTime())
+      continue
+    }
+
+    if (values.filter && !topicMatches(values.filter, msg.topic)) continue
+    if (values.loop) messageBuffer.push(msg)
+
+    await publishMessage(msg)
+  }
+
+  if (values.loop && messageBuffer.length > 0) {
     while (true) {
+      log('[%s] Looping %d buffered messages', formatTime(), messageBuffer.length)
+      lastTs = null
       for (const msg of messageBuffer) {
         await publishMessage(msg)
       }
+      await sleep(0)
     }
   } else {
-    log('DONE', 'Stream ended', 'yellow')
-    if (!values['dry-run']) client.end()
+    log('[%s] Replay complete (%d messages)', formatTime(), count)
+    shutdown()
   }
 }
 
 if (client) {
   client.on('connect', () => {
-    success('CONNECTED', `Broker: ${getMqttOpts().host}`)
+    log('[%s] Connected to %s', formatTime(), client.options.host)
+  })
+  client.on('error', (err) => {
+    log('[%s] Error: %s', formatTime(), err.message)
+  })
+  client.once('connect', () => {
     startReplay()
   })
 } else {
-  log('DRY-RUN', 'Simulating replay...', 'magenta')
+  log('[%s] Dry-run mode', formatTime())
   startReplay()
 }
