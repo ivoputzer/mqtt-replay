@@ -23,14 +23,10 @@ A lightweight ES6 tool to capture and replay MQTT traffic using UNIX pipes and J
 ## requirements
 - Node.js >=20.12.0
 
-> [!TIP]
-> If you need to capture a large amount of events and dont want to congest your terminal, use the following command:
-> ```
-> mqtt-capture topic/#  | tee -a file.jsonl > /dev/null
-> ```
-This makes sure you're seeing only the logs and not the entire buffer that is being written to file.
+### mqtt-capture
 
-### mqtt-caputre
+Subscribes to one or more MQTT topic filters (at QoS 2 so published `qos` `0`/`1`/`2` and `retain` flags are preserved) and streams one JSON object per message to `stdout`. Connection lifecycle, automatic reconnect/resubscribe events, and throughput meters are written exclusively to `stderr` (and silenced with `--silent` / `-s`). Exits cleanly on `SIGINT`, `SIGTERM`, or downstream pipe closure (e.g. `| head -n 10`).
+
 ```
 USAGE
 
@@ -63,6 +59,28 @@ EXAMPLES
 ENVIRONMENT VARIABLES
 
   MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID
+```
+
+> [!TIP]
+> If you need to capture a large amount of events without printing the raw JSONL stream to your terminal, redirect `stdout` (or pipe through `tee -a file.jsonl > /dev/null`):
+> ```sh
+> mqtt-capture "sensors/#" "home/+" | tee -a dump.jsonl > /dev/null
+> ```
+> Because logs go to `stderr` and JSONL goes to `stdout`, your terminal only displays live progress (`[time][count][jsonl_bytes] <topic> (<payload_bytes>)`):
+> ```text
+> [14:00:00.404] Connected to localhost
+> [14:00:00.406] Subscribed to sensors/#, home/+
+> [14:00:00.407][1][131B] sensors/boot (7B)
+> [14:00:00.407][2][253B] sensors/ecoflow (4B)
+> [14:00:00.408][3][374B] home/kitchen (5B)
+> ```
+
+Each captured line written to `stdout` (`dump.jsonl`) serializes the raw MQTT `Buffer` payload alongside metadata and capture timestamp (`epoch ms`):
+
+```json
+{"topic":"sensors/boot","qos":1,"retain":true,"payload":{"type":"Buffer","data":[98,111,111,116,45,111,107]},"time":1775102726910}
+{"topic":"sensors/ecoflow","qos":2,"retain":false,"payload":{"type":"Buffer","data":[10,117,0,255]},"time":1775102726914}
+{"topic":"home/kitchen","qos":0,"retain":false,"payload":{"type":"Buffer","data":[50,49,46,53,67]},"time":1775102726918}
 ```
 
 ### mqtt-replay
