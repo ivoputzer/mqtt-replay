@@ -1,5 +1,4 @@
 node_modules/
-todo*.md
-agents*.md
+
 *.jsonl
 *.tgz
