@@ -1,7 +1,7 @@
 {
   "name": "mqtt-replay",
   "description": "Capture and replay MQTT traffic.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "homepage": "https://github.com/ivoputzer/mqtt-replay#readme",
   "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
