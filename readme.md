@@ -20,7 +20,7 @@ A lightweight ES6 tool to capture and replay MQTT traffic using UNIX pipes and J
 - can replay preserving fidelity or by speeding up execution
 
 ## requirements
-- Node.js >=20.12.0
+- Node.js >=22.16.0
 
 ### mqtt-capture
 
