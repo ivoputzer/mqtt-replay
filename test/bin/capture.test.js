@@ -1,34 +1,17 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer } from 'node:net'
+import http from 'node:http'
+import net from 'node:net'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { Aedes } from 'aedes'
-import mqtt from 'mqtt'
+import { REASON, connect, createServer } from 'mqisdp'
 
 const bin = fileURLToPath(new URL('../../bin/capture.js', import.meta.url))
-
-async function startBroker () {
-  const aedes = await Aedes.createBroker()
-  const server = createServer(aedes.handle)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address()
-
-  return {
-    aedes,
-    port,
-    url: `mqtt://127.0.0.1:${port}`,
-    async close () {
-      await new Promise((resolve) => aedes.close(resolve))
-      await new Promise((resolve) => server.close(resolve))
-    }
-  }
-}
 
 function createLineReader (stream) {
   const rl = createInterface({ input: stream })
@@ -62,6 +45,20 @@ async function stopChild (cp, signal = 'SIGTERM') {
   return code
 }
 
+function waitForStderr (cp, pattern) {
+  return new Promise((resolve) => {
+    let buf = ''
+    const onData = (chunk) => {
+      buf += chunk.toString()
+      if (pattern.test(buf)) {
+        cp.stderr.off('data', onData)
+        resolve(buf)
+      }
+    }
+    cp.stderr.on('data', onData)
+  })
+}
+
 describe('bin/capture', () => {
   describe('cli flags and validation', () => {
     it('prints manual to stderr and exits 0 on --help and -h', () => {
@@ -88,8 +85,8 @@ describe('bin/capture', () => {
       assert.match(res.stderr, /Error:/)
     })
 
-    it('exits 1 on empty or protocol-less --url', () => {
-      for (const badUrl of ['', '   ', 'not-a-url']) {
+    it('exits 1 on empty, malformed, or unsupported --url', () => {
+      for (const badUrl of ['', '   ', 'not-a-url', 'http://127.0.0.1:1883']) {
         const res = spawnSync(process.execPath, [bin, '--url', badUrl, '#'], { encoding: 'utf8' })
         assert.equal(res.status, 1)
         assert.equal(res.stdout, '')
@@ -99,47 +96,67 @@ describe('bin/capture', () => {
   })
 
   describe('live broker capture', () => {
-    it('captures binary and utf8 payloads with qos, retain, and stderr metering', async () => {
-      const broker = await startBroker()
-      const pub = mqtt.connect(broker.url)
+    it('captures binary/utf8 payloads, qos 0/1/2, retain, and MQTT 5.0 properties', async () => {
+      await using broker = createServer()
+      const port = await broker.listen(0, '127.0.0.1')
+      const url = `mqtt://127.0.0.1:${port}`
+      await using pub = await connect(url, { topicAliasMaximum: 4 })
       let cp
 
       try {
-        await once(pub, 'connect')
         const retainedPayload = Buffer.from('boot-ok')
-        await pub.publishAsync('sensors/boot', retainedPayload, { qos: 1, retain: true })
+        await pub.publish('sensors/boot', retainedPayload, { qos: 1, retain: true })
 
-        cp = spawn(bin, ['--url', broker.url, 'sensors/#', 'home/+'])
-
+        cp = spawn(bin, ['--url', url, 'sensors/#', 'home/+'])
         let stderr = ''
         cp.stderr.on('data', (chunk) => { stderr += chunk.toString() })
 
         const reader = createLineReader(cp.stdout)
         const first = await reader.next()
 
-        await pub.publishAsync('ignored/topic', 'skip-me', { qos: 1 })
+        await pub.publish('ignored/topic', 'skip-me', { qos: 1 })
         const rawBinary = Buffer.from([0x0a, 0x75, 0x00, 0xff])
-        await pub.publishAsync('sensors/ecoflow', rawBinary, { qos: 2 })
+        await pub.publish('sensors/ecoflow', rawBinary, {
+          qos: 2,
+          retain: true,
+          properties: {
+            payloadFormatIndicator: 0,
+            messageExpiryInterval: 60,
+            contentType: 'application/octet-stream',
+            responseTopic: 'reply/ecoflow',
+            correlationData: Buffer.from([0xca, 0xfe]),
+            userProperties: [['device', 'delta'], ['fw', '1.2']]
+          }
+        })
         const second = await reader.next()
 
-        await pub.publishAsync('home/kitchen', '21.5C', { qos: 0 })
+        await pub.publish('home/kitchen', '21.5C', { qos: 0 })
         const third = await reader.next()
         reader.close()
 
         assert.equal(first.topic, 'sensors/boot')
         assert.equal(first.qos, 1)
         assert.equal(first.retain, true)
+        assert.equal('properties' in first, false)
         assert.deepEqual(Buffer.from(first.payload.data), retainedPayload)
 
         assert.equal(second.topic, 'sensors/ecoflow')
         assert.equal(second.qos, 2)
-        assert.equal(second.retain, false)
+        assert.equal(second.retain, true)
         assert.deepEqual(Buffer.from(second.payload.data), rawBinary)
         assert.equal(typeof second.time, 'number')
-        assert.equal('packet' in second, false)
+        assert.deepEqual(second.properties, {
+          payloadFormatIndicator: 0,
+          messageExpiryInterval: 60,
+          contentType: 'application/octet-stream',
+          responseTopic: 'reply/ecoflow',
+          correlationData: { type: 'Buffer', data: [0xca, 0xfe] },
+          userProperties: [['device', 'delta'], ['fw', '1.2']]
+        })
 
         assert.equal(third.topic, 'home/kitchen')
         assert.equal(third.qos, 0)
+        assert.equal(third.retain, false)
         assert.equal(Buffer.from(third.payload.data).toString(), '21.5C')
 
         const code = await stopChild(cp, 'SIGTERM')
@@ -149,25 +166,28 @@ describe('bin/capture', () => {
         assert.match(stderr, /sensors\/ecoflow \(4B\)/)
       } finally {
         if (cp) await stopChild(cp)
-        await pub.endAsync()
-        await broker.close()
       }
     })
 
-    it('suppresses all stderr output under --silent / -s and honors MQTT_HOST + MQTT_PORT', async () => {
-      const broker = await startBroker()
-      const pub = mqtt.connect(broker.url)
+    it('suppresses stderr under --silent / -s and captures over WebSocket (ws://)', async () => {
+      await using broker = createServer()
+      const httpServer = http.createServer()
+      httpServer.on('upgrade', (req, socket, head) => broker.handleUpgrade(req, socket, head))
+      await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
+      const { port } = httpServer.address()
+      const wsUrl = `ws://127.0.0.1:${port}/mqtt`
       let cp
 
       try {
-        await once(pub, 'connect')
-        const subscribed = once(broker.aedes, 'subscribe')
+        await using pub = await connect(wsUrl)
+        const connectedClient = once(broker, 'client')
         cp = spawn(bin, ['-s', 'ecoflow/#'], {
           env: {
             ...process.env,
             MQTT_URL: '',
+            MQTT_PROTOCOL: 'ws',
             MQTT_HOST: '127.0.0.1',
-            MQTT_PORT: String(broker.port)
+            MQTT_PORT: String(port)
           }
         })
 
@@ -175,9 +195,12 @@ describe('bin/capture', () => {
         cp.stderr.on('data', (chunk) => { stderr += chunk.toString() })
 
         const reader = createLineReader(cp.stdout)
-        await subscribed
+        const [session] = await connectedClient
+        while (session.subs.size === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
 
-        await pub.publishAsync('ecoflow/status', 'online', { qos: 1 })
+        await pub.publish('ecoflow/status', 'online', { qos: 1 })
         const msg = await reader.next()
         reader.close()
 
@@ -190,57 +213,69 @@ describe('bin/capture', () => {
         assert.equal(stderr, '')
       } finally {
         if (cp) await stopChild(cp)
-        await pub.endAsync()
-        await broker.close()
+        await new Promise((resolve) => httpServer.close(resolve))
       }
     })
 
     it('exits 0 cleanly on downstream stdout EPIPE (e.g. piping into head)', async () => {
-      const broker = await startBroker()
-      const pub = mqtt.connect(broker.url)
+      await using broker = createServer()
+      const port = await broker.listen(0, '127.0.0.1')
+      const url = `mqtt://127.0.0.1:${port}`
+      await using pub = await connect(url)
       let cp
 
       try {
-        await once(pub, 'connect')
-        const subscribed = once(broker.aedes, 'subscribe')
-        cp = spawn(bin, ['-s', '--url', broker.url, 'pipe/#'])
+        const connectedClient = once(broker, 'client')
+        cp = spawn(bin, ['-s', '--url', url, 'pipe/#'])
 
         const reader = createLineReader(cp.stdout)
-        await subscribed
+        const [session] = await connectedClient
+        while (session.subs.size === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
 
-        await pub.publishAsync('pipe/test', 'first')
+        await pub.publish('pipe/test', 'first')
         await reader.next()
         reader.close()
 
-        const exited = once(cp, 'exit')
+        const exited = once(cp, 'close')
         cp.stdout.destroy()
 
-        await pub.publishAsync('pipe/test', 'second-triggers-epipe')
+        await pub.publish('pipe/test', 'second-triggers-epipe')
         const [code] = await exited
         assert.equal(code, 0)
       } finally {
         if (cp) await stopChild(cp)
-        await pub.endAsync()
-        await broker.close()
       }
     })
 
-    it('logs connection and subscribe errors to stderr without crashing', async () => {
-      const broker = await startBroker()
-      let rejectAuth = true
-      broker.aedes.authenticate = (_client, _username, _password, cb) => {
-        if (rejectAuth) {
-          rejectAuth = false
-          const err = new Error('Auth rejected')
-          err.returnCode = 4
-          cb(err, false)
-        } else {
-          cb(null, true)
-        }
+    it('cancels cleanly during initial connect retry when broker is unreachable', async () => {
+      const probe = net.createServer()
+      await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+      const { port } = probe.address()
+      await new Promise((resolve) => probe.close(resolve))
+
+      const cp = spawn(bin, ['--url', `mqtt://127.0.0.1:${port}`, '#'])
+      try {
+        const stderr = await waitForStderr(cp, /Error:/)
+        assert.match(stderr, /Error:/)
+        const code = await stopChild(cp, 'SIGTERM')
+        assert.equal(code, 0)
+      } finally {
+        await stopChild(cp)
       }
-      broker.aedes.authorizeSubscribe = (_client, _sub, cb) => {
-        cb(new Error('Topic forbidden'))
-      }
+    })
+
+    it('logs connection, mid-session disconnect, and subscribe errors and reconnects cleanly', async () => {
+      let attempts = 0
+      let denySubscribe = false
+      await using broker = createServer({
+        authenticate: () => ++attempts > 1,
+        authorizeSubscribe: () => !denySubscribe
+      })
+      const port = await broker.listen(0, '127.0.0.1')
+      let latestSession = null
+      broker.on('client', (c) => { latestSession = c })
 
       let cp
       try {
@@ -249,27 +284,45 @@ describe('bin/capture', () => {
             ...process.env,
             MQTT_URL: '',
             MQTT_HOST: '127.0.0.1',
-            MQTT_PORT: String(broker.port)
+            MQTT_PORT: String(port)
           }
         })
 
         let stderr = ''
         await new Promise((resolve) => {
-          cp.stderr.on('data', (chunk) => {
+          const onData = (chunk) => {
             stderr += chunk.toString()
-            if (stderr.includes('Subscribe error:')) resolve()
-          })
+            if (stderr.includes('Subscribed to restricted/#')) {
+              cp.stderr.off('data', onData)
+              resolve()
+            }
+          }
+          cp.stderr.on('data', onData)
         })
+
+        denySubscribe = true
+        const resubAttempt = new Promise((resolve) => {
+          const onData = (chunk) => {
+            stderr += chunk.toString()
+            if (stderr.includes('Subscribe error:')) {
+              cp.stderr.off('data', onData)
+              resolve()
+            }
+          }
+          cp.stderr.on('data', onData)
+        })
+        latestSession.drop(REASON.SERVER_SHUTTING_DOWN, false)
+        await resubAttempt
 
         assert.match(stderr, /Error: Connection refused/)
         assert.match(stderr, /Connected to 127\.0\.0\.1/)
-        assert.match(stderr, /Subscribe error:/)
+        assert.match(stderr, /Error: Server sent DISCONNECT/)
+        assert.match(stderr, /Subscribe error: SUBACK rejected/)
 
         const code = await stopChild(cp, 'SIGTERM')
         assert.equal(code, 0)
       } finally {
         if (cp) await stopChild(cp)
-        await broker.close()
       }
     })
   })

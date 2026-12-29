@@ -1,40 +1,45 @@
 import { Buffer } from 'node:buffer'
+import { setTimeout as delay } from 'node:timers/promises'
 
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+import { matchTopic } from 'mqisdp'
 
-export function topicMatches (filter, topic) {
-  if (typeof filter !== 'string' || typeof topic !== 'string' || !filter || !topic) {
-    return false
+const PUBLISH_SCALAR_PROPS = [
+  'payloadFormatIndicator',
+  'messageExpiryInterval',
+  'contentType',
+  'responseTopic'
+]
+
+function isSerializedBuffer (value) {
+  return typeof value === 'object' && value !== null && value.type === 'Buffer' && Array.isArray(value.data)
+}
+
+export const sleep = (ms, options) => delay(ms, undefined, options)
+
+export const topicMatches = matchTopic
+
+export function remapTopic (topic, rule) {
+  if (rule === undefined || rule === null) return topic
+  if (typeof rule !== 'string' || rule.trim() === '' || rule.endsWith('=')) {
+    throw new RangeError('remap rule must be a non-empty prefix or from=to mapping')
   }
 
-  const filterLevels = filter.split('/')
-  const topicLevels = topic.split('/')
-
-  if (topic.startsWith('$') && (filterLevels[0] === '+' || filterLevels[0] === '#')) {
-    return false
+  const eq = rule.indexOf('=')
+  if (eq === -1) {
+    const prefix = rule.endsWith('/') ? rule.slice(0, -1) : rule
+    return `${prefix}/${topic}`
   }
 
-  for (let i = 0; i < filterLevels.length; i++) {
-    const level = filterLevels[i]
+  const from = rule.slice(0, eq)
+  const to = rule.slice(eq + 1)
 
-    if (level === '#') {
-      return i === filterLevels.length - 1
-    }
-
-    if (level.length > 1 && (level.includes('+') || level.includes('#'))) {
-      return false
-    }
-
-    if (i >= topicLevels.length) {
-      return false
-    }
-
-    if (level !== '+' && level !== topicLevels[i]) {
-      return false
-    }
+  if (from.endsWith('/')) {
+    return topic.startsWith(from) ? `${to}${topic.slice(from.length)}` : topic
   }
 
-  return filterLevels.length === topicLevels.length
+  if (topic === from) return to
+  if (topic.startsWith(`${from}/`)) return `${to}${topic.slice(from.length)}`
+  return topic
 }
 
 export function calculateDelay (currentTs, lastTs, speed = 1, maxIdle = null) {
@@ -69,9 +74,43 @@ export function normalizePayload (payload) {
     return Buffer.alloc(0)
   }
 
-  if (typeof payload === 'object' && payload.type === 'Buffer' && Array.isArray(payload.data)) {
+  if (isSerializedBuffer(payload)) {
     return Buffer.from(payload.data)
   }
 
   return JSON.stringify(payload)
+}
+
+export function normalizeProperties (input) {
+  if (!input || typeof input !== 'object') return undefined
+
+  const out = {}
+  let count = 0
+
+  for (const key of PUBLISH_SCALAR_PROPS) {
+    if (input[key] !== undefined) {
+      out[key] = input[key]
+      count++
+    }
+  }
+
+  if (input.correlationData !== undefined && input.correlationData !== null) {
+    const cd = input.correlationData
+    out.correlationData = isSerializedBuffer(cd) ? Buffer.from(cd.data) : cd
+    count++
+  }
+
+  if (input.userProperties !== undefined && input.userProperties !== null) {
+    const pairs = Array.isArray(input.userProperties)
+      ? input.userProperties.map(([k, v]) => [String(k), String(v)])
+      : Object.entries(input.userProperties).flatMap(([k, v]) =>
+        Array.isArray(v) ? v.map((item) => [k, String(item)]) : [[k, String(v)]]
+      )
+    if (pairs.length > 0) {
+      out.userProperties = pairs
+      count++
+    }
+  }
+
+  return count > 0 ? out : undefined
 }

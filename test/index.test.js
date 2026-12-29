@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { describe, it } from 'node:test'
 
-import { calculateDelay, normalizePayload, sleep, topicMatches } from '../index.js'
+import { calculateDelay, normalizePayload, normalizeProperties, remapTopic, sleep, topicMatches } from '../index.js'
 
 describe('index', () => {
   describe('sleep', () => {
@@ -10,6 +10,14 @@ describe('index', () => {
       const start = Date.now()
       await sleep(20)
       assert.ok(Date.now() - start >= 15)
+    })
+
+    it('cancels immediately on AbortSignal without leaving unclosed timers', async () => {
+      const ac = new AbortController()
+      const start = Date.now()
+      setTimeout(() => ac.abort(), 10)
+      await assert.rejects(sleep(10_000, { signal: ac.signal }), { name: 'AbortError' })
+      assert.ok(Date.now() - start < 500)
     })
   })
 
@@ -53,6 +61,32 @@ describe('index', () => {
       assert.equal(topicMatches('sensors/temp', ''), false)
       assert.equal(topicMatches(null, 'sensors/temp'), false)
       assert.equal(topicMatches('sensors/temp', undefined), false)
+    })
+  })
+
+  describe('remapTopic', () => {
+    it('returns topic unchanged when rule is omitted', () => {
+      assert.equal(remapTopic('sensors/temp'), 'sensors/temp')
+      assert.equal(remapTopic('sensors/temp', null), 'sensors/temp')
+    })
+
+    it('prepends prefix rules with or without trailing slash', () => {
+      assert.equal(remapTopic('sensors/temp', 'sandbox'), 'sandbox/sensors/temp')
+      assert.equal(remapTopic('sensors/temp', 'sandbox/'), 'sandbox/sensors/temp')
+    })
+
+    it('remaps from=to rules while respecting topic segment boundaries', () => {
+      assert.equal(remapTopic('sensors/temp', 'sensors/=staging/'), 'staging/temp')
+      assert.equal(remapTopic('home/temp', 'sensors/=staging/'), 'home/temp')
+      assert.equal(remapTopic('sensors', 'sensors=staging/sensors'), 'staging/sensors')
+      assert.equal(remapTopic('sensors/temp', 'sensors=staging/sensors'), 'staging/sensors/temp')
+      assert.equal(remapTopic('sensors2/temp', 'sensors=staging/sensors'), 'sensors2/temp')
+    })
+
+    it('throws RangeError on invalid remap rules', () => {
+      for (const bad of ['', '   ', 'sensors=', 42]) {
+        assert.throws(() => remapTopic('sensors/temp', bad), RangeError)
+      }
     })
   })
 
@@ -100,6 +134,49 @@ describe('index', () => {
       assert.deepEqual(normalizePayload(undefined), Buffer.alloc(0))
       assert.equal(normalizePayload({ temp: 21.5 }), '{"temp":21.5}')
       assert.equal(normalizePayload(42), '42')
+    })
+  })
+
+  describe('normalizeProperties', () => {
+    it('returns undefined for empty, non-object, or hop-only properties', () => {
+      assert.equal(normalizeProperties(undefined), undefined)
+      assert.equal(normalizeProperties(null), undefined)
+      assert.equal(normalizeProperties('invalid'), undefined)
+      assert.equal(normalizeProperties({}), undefined)
+      assert.equal(normalizeProperties({ topicAlias: 2, subscriptionIdentifiers: [9], correlationData: null, userProperties: [] }), undefined)
+      assert.equal(normalizeProperties({ userProperties: null }), undefined)
+    })
+
+    it('normalizes MQTT 5.0 scalar, binary correlationData, and userProperties fields', () => {
+      const props = normalizeProperties({
+        payloadFormatIndicator: 1,
+        messageExpiryInterval: 120,
+        contentType: 'application/json',
+        responseTopic: 'reply/dev1',
+        correlationData: { type: 'Buffer', data: [0xde, 0xad] },
+        userProperties: [['unit', 'W'], ['phase', 1]],
+        topicAlias: 4
+      })
+
+      assert.deepEqual(props, {
+        payloadFormatIndicator: 1,
+        messageExpiryInterval: 120,
+        contentType: 'application/json',
+        responseTopic: 'reply/dev1',
+        correlationData: Buffer.from([0xde, 0xad]),
+        userProperties: [['unit', 'W'], ['phase', '1']]
+      })
+
+      const rawBuf = Buffer.from('corr-id')
+      assert.equal(normalizeProperties({ correlationData: rawBuf }).correlationData, rawBuf)
+      assert.equal(normalizeProperties({ correlationData: 'str-id' }).correlationData, 'str-id')
+
+      const fromObjectMap = normalizeProperties({
+        userProperties: { env: 'prod', tag: ['iot', 'solar'] }
+      })
+      assert.deepEqual(fromObjectMap, {
+        userProperties: [['env', 'prod'], ['tag', 'iot'], ['tag', 'solar']]
+      })
     })
   })
 })

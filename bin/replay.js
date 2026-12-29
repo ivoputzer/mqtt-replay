@@ -5,9 +5,9 @@ import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-import mqtt from 'mqtt'
+import { connect } from 'mqisdp'
 
-import { calculateDelay, normalizePayload, topicMatches } from '../index.js'
+import { calculateDelay, normalizePayload, normalizeProperties, remapTopic, sleep, topicMatches } from '../index.js'
 import { replay as help } from '../lib/man.js'
 import { mqttOptionsFor } from '../lib/mqtt.js'
 
@@ -19,6 +19,7 @@ try {
       speed: { type: 'string', default: '1' },
       'max-idle': { type: 'string' },
       filter: { type: 'string' },
+      remap: { type: 'string' },
       loop: { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
       silent: { type: 'boolean', short: 's', default: false },
@@ -57,33 +58,28 @@ if (values['max-idle'] !== undefined) {
   }
 }
 
-if (!values['dry-run'] && values.url !== undefined && values.url.trim() === '') {
-  console.error('Error: --url cannot be empty')
+if (values.remap !== undefined && (values.remap.trim() === '' || values.remap.endsWith('='))) {
+  console.error('Error: --remap must be a non-empty prefix or from=to mapping')
   process.exit(1)
 }
 
-let client = null
+let options = null
 if (!values['dry-run']) {
   try {
-    client = mqtt.connect(mqttOptionsFor(values))
+    options = mqttOptionsFor(values)
   } catch (err) {
     console.error(`Error: ${err.message}`)
     process.exit(1)
   }
 }
 
+const ac = new AbortController()
 const log = values.silent ? () => {} : console.error
 const messageBuffer = []
+let client = null
 let lastTs = null
 let count = 0
 let bytes = 0
-let timer
-
-function wait (ms) {
-  return new Promise((resolve) => {
-    timer = setTimeout(resolve, ms)
-  })
-}
 
 function formatBytes (n) {
   if (n === 0) return '0B'
@@ -97,14 +93,9 @@ function formatTime () {
 }
 
 function shutdown () {
-  clearTimeout(timer)
-  if (client) {
-    client.end(!client.connected, () => {
-      process.exit(0)
-    })
-  } else {
-    process.exit(0)
-  }
+  ac.abort()
+  process.stdin.destroy()
+  if (client) client.disconnect()
 }
 
 process.once('SIGINT', shutdown)
@@ -113,25 +104,39 @@ process.once('SIGTERM', shutdown)
 async function publishMessage (msg) {
   const ts = msg.time ?? msg.date ?? msg.ts ?? null
   const delay = calculateDelay(ts, lastTs, speed, maxIdle)
-  if (delay > 0) await wait(delay)
+  if (delay > 0) await sleep(delay, { signal: ac.signal })
 
+  const topic = remapTopic(msg.topic, values.remap)
   const payload = normalizePayload(msg.payload)
+  const properties = normalizeProperties(msg.properties ?? msg)
   const qos = msg.qos ?? 0
   const retain = Boolean(msg.retain)
   const len = Buffer.byteLength(payload)
   bytes += len
-  log('[%s][%d][%s] %s (%dB, QoS %d)', formatTime(), ++count, formatBytes(bytes), msg.topic, len, qos)
+  log('[%s][%d][%s] %s (%dB, QoS %d)', formatTime(), ++count, formatBytes(bytes), topic, len, qos)
 
   if (client) {
-    await new Promise((resolve) => {
-      client.publish(msg.topic, payload, { qos, retain }, resolve)
-    })
+    await client.publish(topic, payload, { qos, retain, properties })
   }
 
   if (ts !== null) lastTs = ts
 }
 
-async function startReplay () {
+try {
+  if (options) {
+    while (!client) {
+      try {
+        client = await connect(options)
+      } catch (err) {
+        log('[%s] Error: %s', formatTime(), err.message)
+        await sleep(200, { signal: ac.signal })
+      }
+    }
+    log('[%s] Connected to %s', formatTime(), options.host)
+  } else {
+    log('[%s] Dry-run mode', formatTime())
+  }
+
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
 
   for await (const line of rl) {
@@ -163,25 +168,16 @@ async function startReplay () {
       for (const msg of messageBuffer) {
         await publishMessage(msg)
       }
-      await wait(0)
+      await sleep(0, { signal: ac.signal })
     }
   } else {
     log('[%s] Replay complete (%d messages)', formatTime(), count)
-    shutdown()
+    if (client) await client.disconnect()
   }
-}
-
-if (client) {
-  client.on('connect', () => {
-    log('[%s] Connected to %s', formatTime(), client.options.host)
-  })
-  client.on('error', (err) => {
-    log('[%s] Error: %s', formatTime(), err.message)
-  })
-  client.once('connect', () => {
-    startReplay()
-  })
-} else {
-  log('[%s] Dry-run mode', formatTime())
-  startReplay()
+} catch (err) {
+  if (!ac.signal.aborted) {
+    console.error(`Error: ${err.message}`)
+    await client.disconnect()
+    process.exit(1)
+  }
 }

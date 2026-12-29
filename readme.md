@@ -6,25 +6,27 @@
 [![coverage](https://img.shields.io/coverallsCoverage/github/ivoputzer/mqtt-replay?branch=main&style=flat-square)](https://coveralls.io/github/ivoputzer/mqtt-replay?branch=main)
 
 
-[![node](https://img.shields.io/badge/node-22.16%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v22.x/api)
+[![node](https://img.shields.io/badge/node-24%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v24.x/api)
 [![version](https://img.shields.io/npm/v/mqtt-replay.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mqtt-replay)
 [![license](https://img.shields.io/badge/license-WTFNMFPL-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/WTFNMFPL)
 
 
 # mqtt-replay
-A lightweight ES6 tool to capture and replay MQTT traffic using UNIX pipes and JSONL.
+A lightweight ES2026 tool to capture and replay MQTT 5.0 traffic using UNIX pipes and JSONL, powered by [`mqisdp`](https://github.com/codin-gg/mqisdp) with zero transitive runtime dependencies.
 
 ## features
-- can subscribe to multiple topics at once
-- preserves timestamps
-- can replay preserving fidelity or by speeding up execution
+- powered by `mqisdp` (1 direct runtime dependency, 0 transitive dependencies)
+- supports `mqtt://`, `mqtts://`, `ws://`, and `wss://` transports
+- can subscribe to multiple topic filters at once
+- preserves binary payloads, `qos` `0`/`1`/`2`, `retain`, MQTT 5.0 message properties, and timestamps
+- can replay preserving timing fidelity, scaling speed, filtering topics, or remapping topic namespaces
 
 ## requirements
-- Node.js >=22.16.0
+- Node.js >=24.0.0
 
 ### mqtt-capture
 
-Subscribes to one or more MQTT topic filters (at QoS 2 so published `qos` `0`/`1`/`2` and `retain` flags are preserved) and streams one JSON object per message to `stdout`. Connection lifecycle, automatic reconnect/resubscribe events, and throughput meters are written exclusively to `stderr` (and silenced with `--silent` / `-s`). Exits cleanly on `SIGINT`, `SIGTERM`, or downstream pipe closure (e.g. `| head -n 10`).
+Subscribes to one or more MQTT topic filters (at QoS 2 with `retainAsPublished` so published `qos` `0`/`1`/`2`, `retain` flags, and MQTT 5.0 application properties are preserved) and streams one JSON object per message to `stdout`. Connection lifecycle, automatic reconnect/resubscribe events, and throughput meters are written exclusively to `stderr` (and silenced with `--silent` / `-s`). Exits cleanly on `SIGINT`, `SIGTERM`, or downstream pipe closure (e.g. `| head -n 10`).
 
 ```
 USAGE
@@ -57,7 +59,7 @@ EXAMPLES
 
 ENVIRONMENT VARIABLES
 
-  MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID
+  MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID, MQTT_KEEPALIVE
 ```
 
 > [!TIP]
@@ -74,17 +76,17 @@ ENVIRONMENT VARIABLES
 > [14:00:00.408][3][374B] home/kitchen (5B)
 > ```
 
-Each captured line written to `stdout` (`dump.jsonl`) serializes the raw MQTT `Buffer` payload alongside metadata and capture timestamp (`epoch ms`):
+Each captured line written to `stdout` (`dump.jsonl`) serializes the raw MQTT `Buffer` payload alongside metadata, optional MQTT 5.0 `properties`, and capture timestamp (`epoch ms`):
 
 ```json
 {"topic":"sensors/boot","qos":1,"retain":true,"payload":{"type":"Buffer","data":[98,111,111,116,45,111,107]},"time":1775102726910}
-{"topic":"sensors/ecoflow","qos":2,"retain":false,"payload":{"type":"Buffer","data":[10,117,0,255]},"time":1775102726914}
+{"topic":"sensors/ecoflow","qos":2,"retain":false,"payload":{"type":"Buffer","data":[10,117,0,255]},"properties":{"contentType":"application/octet-stream","userProperties":[["device","delta"]]},"time":1775102726914}
 {"topic":"home/kitchen","qos":0,"retain":false,"payload":{"type":"Buffer","data":[50,49,46,53,67]},"time":1775102726918}
 ```
 
 ### mqtt-replay
 
-Reads `JSONL` records from `stdin`, reconstructs binary `Buffer` payloads (`{ type: 'Buffer', data: [...] }`, UTF-8 strings, `null` empty payloads, or plain JSON values), and publishes each message with backpressure while preserving `qos`, `retain`, and relative timing (`time`, `date`, or `ts`). Supports speed multipliers (`--speed`), idle-gap capping (`--max-idle`), MQTT wildcard filtering (`--filter` with `+` and `#`), memory-buffered looping (`--loop`), and broker-free simulation (`--dry-run`). Malformed JSON lines are logged and skipped without aborting playback, and `SIGINT` / `SIGTERM` shuts down cleanly.
+Reads `JSONL` records from `stdin`, reconstructs binary `Buffer` payloads (`{ type: 'Buffer', data: [...] }`, UTF-8 strings, `null` empty payloads, or plain JSON values), and publishes each message with MQTT 5.0 flow-control backpressure while preserving `qos`, `retain`, MQTT 5.0 properties (`payloadFormatIndicator`, `messageExpiryInterval`, `contentType`, `responseTopic`, `correlationData`, `userProperties`), and relative timing (`time`, `date`, or `ts`). Supports speed multipliers (`--speed`), idle-gap capping (`--max-idle`), MQTT wildcard filtering (`--filter` with `+` and `#`), topic prefixing/remapping (`--remap`), memory-buffered looping (`--loop`), and broker-free simulation (`--dry-run`). Malformed JSON lines are logged and skipped without aborting playback, and `SIGINT` / `SIGTERM` shuts down cleanly.
 
 ```
 USAGE
@@ -101,6 +103,8 @@ OPTIONS
   --max-idle <ms>      Capping the maximum delay between messages in milliseconds
 
   --filter <topic>     Only replay messages matching this topic filter
+
+  --remap <rule>       Prefix or remap published topics (e.g. sandbox/ or prod=staging)
 
   --loop               When stdin ends, loop the recorded messages from memory
 
@@ -122,7 +126,7 @@ EXAMPLES
 
 ENVIRONMENT VARIABLES
 
-  MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID
+  MQTT_URL, MQTT_HOST, MQTT_PORT, MQTT_PROTOCOL, MQTT_USERNAME, MQTT_PASSWORD, MQTT_CLIENT_ID, MQTT_KEEPALIVE
 ```
 
 Replaying the `dump.jsonl` capture above writes progress exclusively to `stderr` (`[time][count][payload_bytes] <topic> (<payload_bytes>, QoS <qos>)`):
@@ -140,13 +144,13 @@ cat dump.jsonl | mqtt-replay --speed 2 --max-idle 5000
 ```
 
 > [!TIP]
-> Combine `--dry-run` and `--filter` to preview matching topics and timing from a dump without connecting to a broker:
+> Combine `--dry-run`, `--filter`, and `--remap` to preview matching topics and timing from a dump without connecting to a broker:
 > ```sh
-> cat dump.jsonl | mqtt-replay --dry-run --filter "sensors/+" --speed 10
+> cat dump.jsonl | mqtt-replay --dry-run --filter "sensors/+" --remap "sensors=staging/sensors" --speed 10
 > ```
 > ```text
 > [14:06:00.010] Dry-run mode
-> [14:06:00.011][1][7B] sensors/boot (7B, QoS 1)
-> [14:06:00.012][2][11B] sensors/ecoflow (4B, QoS 2)
+> [14:06:00.011][1][7B] staging/sensors/boot (7B, QoS 1)
+> [14:06:00.012][2][11B] staging/sensors/ecoflow (4B, QoS 2)
 > [14:06:00.012] Replay complete (2 messages)
 > ```

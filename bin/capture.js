@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
+import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 
-import mqtt from 'mqtt'
+import { connect } from 'mqisdp'
 
+import { normalizeProperties, sleep } from '../index.js'
 import { capture as help } from '../lib/man.js'
 import { mqttOptionsFor } from '../lib/mqtt.js'
 
@@ -35,20 +37,17 @@ if (positionals.length === 0) {
   process.exit(1)
 }
 
-if (values.url !== undefined && values.url.trim() === '') {
-  console.error('Error: --url cannot be empty')
-  process.exit(1)
-}
-
-let client
+let options
 try {
-  client = mqtt.connect(mqttOptionsFor(values))
+  options = mqttOptionsFor(values)
 } catch (err) {
   console.error(`Error: ${err.message}`)
   process.exit(1)
 }
 
+const ac = new AbortController()
 const log = values.silent ? () => {} : console.error
+let client = null
 let count = 0
 let bytes = 0
 
@@ -63,30 +62,59 @@ function formatTime () {
 }
 
 function shutdown () {
-  client.end(!client.connected, () => {
-    process.exit(0)
-  })
+  ac.abort()
+  if (client) client.disconnect()
 }
 
 process.once('SIGINT', shutdown)
 process.once('SIGTERM', shutdown)
-process.stdout.on('error', shutdown)
+process.stdout.once('error', shutdown)
 
-client.on('connect', () => {
-  log('[%s] Connected to %s', formatTime(), client.options.host)
-  client.subscribe(positionals, { qos: 2 }, (err) => {
-    if (err) log('[%s] Subscribe error: %s', formatTime(), err.message)
-    else log('[%s] Subscribed to %s', formatTime(), positionals.join(', '))
-  })
-})
-
-client.on('error', (err) => {
+const onError = (err) => {
   log('[%s] Error: %s', formatTime(), err.message)
-})
+}
 
-client.on('message', (topic, payload, { qos, retain }) => {
-  const data = JSON.stringify({ topic, qos, retain, payload, time: Date.now() }) + '\n'
-  bytes += Buffer.byteLength(data)
-  log('[%s][%d][%s] %s (%dB)', formatTime(), ++count, formatBytes(bytes), topic, payload.length)
-  process.stdout.write(data)
-})
+try {
+  while (!ac.signal.aborted) {
+    try {
+      client = await connect(options)
+    } catch (err) {
+      log('[%s] Error: %s', formatTime(), err.message)
+      await sleep(200, { signal: ac.signal })
+      continue
+    }
+
+    client.once('error', onError)
+    log('[%s] Connected to %s', formatTime(), options.host)
+
+    let sub
+    try {
+      sub = await client.subscribe(positionals, { qos: 2, retainAsPublished: true })
+    } catch (err) {
+      client.off('error', onError)
+      log('[%s] Subscribe error: %s', formatTime(), err.message)
+      await client.disconnect()
+      await sleep(200, { signal: ac.signal })
+      continue
+    }
+
+    log('[%s] Subscribed to %s', formatTime(), positionals.join(', '))
+
+    for await (const pkt of sub) {
+      const properties = normalizeProperties(pkt.properties)
+      const data = JSON.stringify({
+        topic: pkt.topic,
+        qos: pkt.qos,
+        retain: pkt.retain,
+        payload: pkt.payload,
+        properties,
+        time: Date.now()
+      }) + '\n'
+      bytes += Buffer.byteLength(data)
+      log('[%s][%d][%s] %s (%dB)', formatTime(), ++count, formatBytes(bytes), pkt.topic, pkt.payload.length)
+      process.stdout.write(data)
+    }
+
+    client.off('error', onError)
+  }
+} catch {}

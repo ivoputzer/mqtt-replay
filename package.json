@@ -1,7 +1,7 @@
 {
   "name": "mqtt-replay",
   "description": "Capture and replay MQTT traffic.",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "homepage": "https://github.com/ivoputzer/mqtt-replay#readme",
   "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
@@ -16,10 +16,12 @@
     "index.js"
   ],
   "engines": {
-    "node": ">=22.16.0"
+    "node": ">=24.0.0"
   },
   "keywords": [
     "mqtt",
+    "mqtt5",
+    "mqisdp",
     "capture",
     "replay",
     "rewind",
@@ -34,10 +36,9 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "mqtt": "^5.15.1"
+    "mqisdp": "^0.1.0"
   },
   "devDependencies": {
-    "aedes": "^1.0.2",
     "eslint": "^10.16.0",
     "neostandard": "^0.14.2",
     "yieldx": "^0.0.0-draft.2"
