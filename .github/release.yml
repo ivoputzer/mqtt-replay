@@ -1,0 +1,20 @@
+changelog:
+  exclude:
+    authors:
+      - dependabot[bot]
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking
+        - major
+    - title: Enhancements
+      labels:
+        - enhancement
+        - minor
+    - title: Bug Fixes
+      labels:
+        - bug
+        - patch
+    - title: Other Changes
+      labels:
+        - '*'
