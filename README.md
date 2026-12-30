@@ -1,8 +1,7 @@
 [![ci](https://img.shields.io/github/actions/workflow/status/ivoputzer/mqtt-replay/ci.yml?style=flat-square&label=ci)](https://github.com/ivoputzer/mqtt-replay/actions/workflows/ci.yml)
 [![cd](https://img.shields.io/github/actions/workflow/status/ivoputzer/mqtt-replay/cd.yml?style=flat-square&label=cd)](https://github.com/ivoputzer/mqtt-replay/actions/workflows/cd.yml)
-[![dependencies](https://img.shields.io/badge/dependencies-1-blue.svg?style=flat-square&colorB=44CC11)](package.json)
+[![dependencies](https://img.shields.io/badge/dependencies-1%20(mqisdp)-blue.svg?style=flat-square&colorB=44CC11)](package.json)
 [![linter](https://img.shields.io/badge/coding%20style-neostandard-brightgreen.svg?style=flat-square)](https://github.com/neostandard/neostandard)
-[![semver](https://img.shields.io/badge/semver-testbump-brightgreen.svg?style=flat-square)](https://github.com/ivoputzer/testbump)
 [![coverage](https://img.shields.io/coverallsCoverage/github/ivoputzer/mqtt-replay?branch=main&style=flat-square)](https://coveralls.io/github/ivoputzer/mqtt-replay?branch=main)
 
 
