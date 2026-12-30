@@ -40,8 +40,7 @@
   },
   "devDependencies": {
     "eslint": "^10.16.0",
-    "neostandard": "^0.14.2",
-    "yieldx": "^0.0.0-draft.2"
+    "neostandard": "^0.14.2"
   },
   "bugs": {
     "url": "https://github.com/ivoputzer/mqtt-replay/issues"
