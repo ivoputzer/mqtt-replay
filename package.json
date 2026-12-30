@@ -28,7 +28,7 @@
     "iot",
     "testing"
   ],
-  "license": "WTFNMFPL",
+  "license": "MIT",
   "scripts": {
     "node": "node",
     "test": "node --test",
