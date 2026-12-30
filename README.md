@@ -23,6 +23,18 @@ A lightweight ES2026 tool to capture and replay MQTT 5.0 traffic using UNIX pipe
 ## requirements
 - Node.js >=24.0.0
 
+## install
+
+```sh
+npm install -g mqtt-replay
+```
+
+Or run directly via `npx` / install locally as an ES module:
+
+```sh
+npm install mqtt-replay
+```
+
 ### mqtt-capture
 
 Subscribes to one or more MQTT topic filters (at QoS 2 with `retainAsPublished` so published `qos` `0`/`1`/`2`, `retain` flags, and MQTT 5.0 application properties are preserved) and streams one JSON object per message to `stdout`. Connection lifecycle, automatic reconnect/resubscribe events, and throughput meters are written exclusively to `stderr` (and silenced with `--silent` / `-s`). Exits cleanly on `SIGINT`, `SIGTERM`, or downstream pipe closure (e.g. `| head -n 10`).
@@ -153,3 +165,34 @@ cat dump.jsonl | mqtt-replay --speed 2 --max-idle 5000
 > [14:06:00.012][2][11B] staging/sensors/ecoflow (4B, QoS 2)
 > [14:06:00.012] Replay complete (2 messages)
 > ```
+
+## api
+
+```js
+import {
+  topicMatches,
+  remapTopic,
+  calculateDelay,
+  normalizePayload,
+  normalizeProperties,
+  sleep
+} from 'mqtt-replay'
+
+topicMatches('sensors/+/temp', 'sensors/kitchen/temp') // true
+remapTopic('sensors/kitchen/temp', 'sensors=staging/sensors') // 'staging/sensors/kitchen/temp'
+calculateDelay(2000, 1000, 2, 500) // 250
+normalizePayload({ type: 'Buffer', data: [10, 117, 0, 255] }) // <Buffer 0a 75 00 ff>
+normalizeProperties({ contentType: 'application/json', topicAlias: 1 }) // { contentType: 'application/json' }
+await sleep(100, { signal: AbortSignal.timeout(500) })
+```
+
+- `topicMatches(filter, topic)`: MQTT 5.0 topic filter matching (`+`, `#`, and `$`-prefix isolation).
+- `remapTopic(topic, rule)`: prefixes (`'sandbox/'`) or remaps (`'from=to'`) topic namespaces on segment boundaries.
+- `calculateDelay(currentTs, lastTs, speed = 1, maxIdle = null)`: computes scaled inter-frame delay in milliseconds.
+- `normalizePayload(payload)`: reconstructs serialized `{ type: 'Buffer', data }` objects, `null` empty payloads, `Buffer`/UTF-8 values, or JSON objects.
+- `normalizeProperties(input)`: extracts end-to-end MQTT 5.0 `PUBLISH` properties (`payloadFormatIndicator`, `messageExpiryInterval`, `contentType`, `responseTopic`, `correlationData`, `userProperties`) and strips hop-by-hop properties.
+- `sleep(ms, options)`: promise-based timer supporting `{ signal }` (`AbortSignal`) cancellation.
+
+## license
+
+[MIT](./LICENSE)
